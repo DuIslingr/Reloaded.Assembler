@@ -52,10 +52,6 @@ namespace Reloaded.Assembler
         /// </param>
         public Assembler(int textSize = 0x10000, int resultSize = 0x8000)
         {
-            // Attempt allocation of memory X times.
-            AllocateText(textSize, 3);
-            AllocateResult(resultSize, 3);
-
             IntPtr fasmDllHandle;
 
             // Get path of FASM dll
@@ -65,6 +61,10 @@ namespace Reloaded.Assembler
             // Throw exception if dll not loaded.
             if (fasmDllHandle == null)
                 throw new FasmWrapperException("Failed to load FASM dll. The FASM dll pointer from LoadLibraryW is null.");
+
+            // Load the native image before competing for its low address space.
+            AllocateText(textSize, 3);
+            AllocateResult(resultSize, 3);
 
             // Obtain delegates to FASM functions.
             IntPtr assembleAddress = GetProcAddress(fasmDllHandle, "fasm_Assemble");
