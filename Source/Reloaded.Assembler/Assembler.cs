@@ -41,10 +41,6 @@ public unsafe class Assembler : IDisposable
     /// </param>
     public Assembler(int textSize = 0x10000, int resultSize = 0x8000)
     {
-        // Attempt allocation of memory X times.
-        AllocateText(textSize);
-        AllocateResult(resultSize);
-
         // Get path of FASM dll
         string fasmDllPath = GetFasmDLLPath();
         var fasmDllHandle = LoadLibraryW(fasmDllPath);
@@ -52,6 +48,10 @@ public unsafe class Assembler : IDisposable
         // Throw exception if dll not loaded.
         if (fasmDllHandle == IntPtr.Zero)
             throw new FasmWrapperException("Failed to load FASM dll. The FASM dll pointer from LoadLibraryW is null.");
+
+        // Load the native image before competing for its low address space.
+        AllocateText(textSize);
+        AllocateResult(resultSize);
 
         // Obtain delegates to FASM functions.
         IntPtr assembleAddress = GetProcAddress(fasmDllHandle, "fasm_Assemble");
