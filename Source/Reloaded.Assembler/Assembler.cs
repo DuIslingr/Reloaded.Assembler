@@ -23,11 +23,18 @@ public unsafe class Assembler : IDisposable
     private PrivateAllocation _textAllocation;
     private PrivateAllocation _resultAllocation;
     private bool _disposed;
+    private readonly int _textSize;
+    private readonly int _resultSize;
 
     private readonly FasmDelegates.fasm_Assemble   _assembleFunction;
     private readonly FasmDelegates.fasm_GetVersion _getVersionFunction;
 
     /* Create the common static members. */
+
+    // FASM is loaded once per process and shared by all instances.
+    private static readonly object _loadLock = new();
+    private static FasmDelegates.fasm_Assemble   _sharedAssembleFunction;
+    private static FasmDelegates.fasm_GetVersion _sharedGetVersionFunction;
 
     /// <summary>
     /// Creates a new instance of the FASM assembler.
@@ -40,25 +47,46 @@ public unsafe class Assembler : IDisposable
     ///     The minimum size of the buffer to be used for FASM to return the
     ///     text to be assembled.
     /// </param>
+    /// <remarks>
+    ///     The FASM dll is loaded by the first instance in the process. The text and result buffers
+    ///     are allocated on the first call to Assemble, so an unused instance reserves no memory.
+    /// </remarks>
     public Assembler(int textSize = 0x10000, int resultSize = 0x8000)
     {
-        // Get path of FASM dll
-        string fasmDllPath = GetFasmDLLPath();
-        var fasmDllHandle = LoadLibraryW(fasmDllPath);
+        LoadFasm();
+        _assembleFunction = _sharedAssembleFunction;
+        _getVersionFunction = _sharedGetVersionFunction;
+        _textSize = textSize;
+        _resultSize = resultSize;
+    }
 
-        // Throw exception if dll not loaded.
-        if (fasmDllHandle == IntPtr.Zero)
-            throw new FasmWrapperException("Failed to load FASM dll. The FASM dll pointer from LoadLibraryW is null.");
+    /// <summary>
+    /// Loads the FASM dll and its functions, if this has not been done yet in this process.
+    /// </summary>
+    private static void LoadFasm()
+    {
+        lock (_loadLock)
+        {
+            if (_sharedAssembleFunction != null)
+                return;
 
-        // Load the native image before competing for its low address space.
-        AllocateText(textSize);
-        AllocateResult(resultSize);
+            // Get path of FASM dll
+            string fasmDllPath = GetFasmDLLPath();
+            var fasmDllHandle = LoadLibraryW(fasmDllPath);
 
-        // Obtain delegates to FASM functions.
-        IntPtr assembleAddress = GetProcAddress(fasmDllHandle, "fasm_Assemble");
-        IntPtr getVersionAddress = GetProcAddress(fasmDllHandle, "fasm_GetVersion");
-        _assembleFunction = Marshal.GetDelegateForFunctionPointer<FasmDelegates.fasm_Assemble>(assembleAddress);
-        _getVersionFunction = Marshal.GetDelegateForFunctionPointer<FasmDelegates.fasm_GetVersion>(getVersionAddress);
+            // Throw exception if dll not loaded.
+            if (fasmDllHandle == IntPtr.Zero)
+                throw new FasmWrapperException("Failed to load FASM dll. The FASM dll pointer from LoadLibraryW is null.");
+
+            // Obtain delegates to FASM functions.
+            IntPtr assembleAddress = GetProcAddress(fasmDllHandle, "fasm_Assemble");
+            IntPtr getVersionAddress = GetProcAddress(fasmDllHandle, "fasm_GetVersion");
+            if (assembleAddress == IntPtr.Zero || getVersionAddress == IntPtr.Zero)
+                throw new FasmWrapperException($"The FASM dll at {fasmDllPath} does not export the expected functions.");
+
+            _sharedGetVersionFunction = Marshal.GetDelegateForFunctionPointer<FasmDelegates.fasm_GetVersion>(getVersionAddress);
+            _sharedAssembleFunction = Marshal.GetDelegateForFunctionPointer<FasmDelegates.fasm_Assemble>(assembleAddress);
+        }
     }
 
     /// <summary>
@@ -134,6 +162,7 @@ public unsafe class Assembler : IDisposable
             if (_disposed)
                 throw new ObjectDisposedException(nameof(Assembler));
 
+            AllocateBuffers();
             if (mnemonicBytes.Length > _textAllocation.Size)
                 throw new FasmWrapperException($"Your supplied array of mnemonics to be assembled is too large ({mnemonicBytes.Length} > {_textAllocation.Size} bytes)." +
                                                "Consider simplifying your code or creating a new Assembler with greater textSize.");
@@ -208,6 +237,22 @@ public unsafe class Assembler : IDisposable
     {
         string location = Assembly.GetExecutingAssembly().Location;
         return string.IsNullOrEmpty(location) ? null : Path.GetDirectoryName(location);
+    }
+
+    /// <summary>
+    /// Allocates the text and result buffers if they have not been allocated yet. Call under <see cref="_lock"/>.
+    /// </summary>
+    /// <remarks>
+    ///     The FASM dll is already loaded at this point, so its image is mapped before these buffers
+    ///     compete with it for low address space.
+    /// </remarks>
+    private void AllocateBuffers()
+    {
+        if (_textAllocation == null)
+            AllocateText(_textSize);
+
+        if (_resultAllocation == null)
+            AllocateResult(_resultSize);
     }
 
     /// <summary>
