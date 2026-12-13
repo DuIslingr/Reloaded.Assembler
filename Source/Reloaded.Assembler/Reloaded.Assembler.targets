@@ -1,8 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Match any Windows RID for the architecture, including version-specific ones such as win10-x64. -->
   <ItemGroup>
-    <NativeLibs32 Include="$(MSBuildThisFileDirectory)FASM.DLL" Condition="('$(Platform)' == 'AnyCPU' and '$(RuntimeIdentifier)' == '') or '$(Platform)' == 'x86' or '$(RuntimeIdentifier)' == 'win-x86'" />
-    <NativeLibs64 Include="$(MSBuildThisFileDirectory)FASMX64.DLL" Condition="('$(Platform)' == 'AnyCPU' and '$(RuntimeIdentifier)' == '') or '$(Platform)' == 'x64' or '$(RuntimeIdentifier)' == 'win-x64'" />
+    <NativeLibs32 Include="$(MSBuildThisFileDirectory)FASM.DLL" Condition="('$(Platform)' == 'AnyCPU' and '$(RuntimeIdentifier)' == '') or '$(Platform)' == 'x86' or ($(RuntimeIdentifier.StartsWith('win')) and $(RuntimeIdentifier.EndsWith('-x86')))" />
+    <NativeLibs64 Include="$(MSBuildThisFileDirectory)FASMX64.DLL" Condition="('$(Platform)' == 'AnyCPU' and '$(RuntimeIdentifier)' == '') or '$(Platform)' == 'x64' or ($(RuntimeIdentifier.StartsWith('win')) and $(RuntimeIdentifier.EndsWith('-x64')))" />
     <None Include="@(NativeLibs32);@(NativeLibs64)">
       <Link>%(RecursiveDir)%(FileName)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
