@@ -106,7 +106,7 @@ public unsafe class Assembler : IDisposable
     public byte[] Assemble(IEnumerable<string> mnemonics, ushort passLimit = 100)
     {
         string mnemonicsString = String.Join(Environment.NewLine, mnemonics);
-        return Assemble(mnemonicsString);
+        return Assemble(mnemonicsString, passLimit);
     }
 
     /// <summary>

@@ -115,6 +115,24 @@ namespace Reloaded.Assembler.Tests
         }
 
         [Fact]
+        public void AssembleRespectsPassLimit()
+        {
+            // Resolving the forward reference needs more than one pass.
+            using var asm = new Assembler();
+            string[] mnemonics = new[]
+            {
+                "use32",
+                "jmp target",
+                "times 200 nop",
+                "target:"
+            };
+
+            Assert.Throws<FasmException>(() => asm.Assemble(mnemonics, 1));
+            Assert.Throws<FasmException>(() => asm.Assemble(string.Join(Environment.NewLine, mnemonics), 1));
+            asm.Assemble(mnemonics);
+        }
+
+        [Fact]
         public void AssembleFile()
         {
             var asm = new Assembler();
