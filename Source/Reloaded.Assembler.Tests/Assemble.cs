@@ -88,18 +88,13 @@ namespace Reloaded.Assembler.Tests
                 "jmp [0x123456]" // Missing operand size.
             };
 
-            try
-            {
-                asm.Assemble(mnemonics);
-            }
-            catch (FasmException ex)
-            {
-                // Confirm exception details.
-                Assert.Equal(FasmResult.Error, ex.Result);
-                Assert.Equal(mnemonics, ex.Mnemonics);
-                Assert.Equal(2, ex.Line);
-                Assert.Equal(FasmErrors.OperandSizeNotSpecified, ex.ErrorCode);
-            }
+            var ex = Assert.Throws<FasmException>(() => asm.Assemble(mnemonics));
+
+            // Confirm exception details.
+            Assert.Equal(FasmResult.Error, ex.Result);
+            Assert.Equal(mnemonics, ex.Mnemonics);
+            Assert.Equal(2, ex.Line);
+            Assert.Equal(FasmErrors.OperandSizeNotSpecified, ex.ErrorCode);
         }
 
         [Fact]
