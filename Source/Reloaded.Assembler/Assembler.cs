@@ -165,36 +165,39 @@ public unsafe class Assembler : IDisposable
     }
 
     /// <summary>
-    /// Retrieves the path of the FASM dll to load.
+    /// Retrieves the full path of the FASM dll to load.
     /// </summary>
-    private string GetFasmDLLPath()
+    /// <remarks>
+    ///     Always returns a full path. Given a bare file name, LoadLibraryW searches the current directory
+    ///     and PATH too, so a FASM dll planted in either of those could be loaded instead of ours.
+    /// </remarks>
+    private static string GetFasmDLLPath()
     {
-        const string FASM86DLL = "FASM.dll";
-        const string FASM64DLL = "FASMX64.dll";
+        string fasmDll = IntPtr.Size == 4 ? "FASM.dll" : "FASMX64.dll";
 
-        // Check current directory.
-        if (IntPtr.Size == 4 && File.Exists(FASM86DLL))
-            return FASM86DLL;
-        else if (IntPtr.Size == 8 && File.Exists(FASM64DLL))
-            return FASM64DLL;
+        // Check the directory of this library first, then the application's directory
+        // (this library has no location on disk when it is bundled into a single-file app).
+        foreach (var directory in new[] { GetExecutingDLLDirectory(), AppContext.BaseDirectory })
+        {
+            if (string.IsNullOrEmpty(directory))
+                continue;
 
-        // Check DLL Directory
-        string assemblyDirectory = GetExecutingDLLDirectory();
-        string asmDirectoryFasm86 = Path.Combine(assemblyDirectory, FASM86DLL);
-        string asmDirectoryFasm64 = Path.Combine(assemblyDirectory, FASM64DLL);
+            string path = Path.GetFullPath(Path.Combine(directory, fasmDll));
+            if (File.Exists(path))
+                return path;
+        }
 
-        if (IntPtr.Size == 4 && File.Exists(asmDirectoryFasm86))
-            return asmDirectoryFasm86;
-        else if (IntPtr.Size == 8 && File.Exists(asmDirectoryFasm64))
-            return asmDirectoryFasm64;
-
-        throw new FasmWrapperException("Appropriate FASM DLL for X86/64 has not been found in either current or library directory.");
+        throw new FasmWrapperException($"Appropriate FASM DLL for X86/64 ({fasmDll}) has not been found in either the library or application directory.");
     }
 
     /// <summary>
-    /// Gets the directory of the currently executing assembly.
+    /// Gets the directory of the currently executing assembly, or null if it was not loaded from a file.
     /// </summary>
-    private string GetExecutingDLLDirectory() => Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+    private static string GetExecutingDLLDirectory()
+    {
+        string location = Assembly.GetExecutingAssembly().Location;
+        return string.IsNullOrEmpty(location) ? null : Path.GetDirectoryName(location);
+    }
 
     /// <summary>
     /// Attempts to allocate the memory to store the text to be supplied to FASM assembler.
