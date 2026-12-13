@@ -30,5 +30,20 @@ namespace Reloaded.Assembler
         [SuppressUnmanagedCodeSecurity]
         [UnmanagedFunctionPointer(CallingConvention.StdCall)]
         public delegate FasmResult fasm_Assemble(IntPtr lpSource, IntPtr lpMemory, IntPtr nSize, int nPassesLimit, IntPtr hDisplayPipe);
+
+        /// <summary>
+        /// The native function to assemble a source file. Works like <see cref="fasm_Assemble"/>, but FASM reads the
+        /// source from the file itself, so include directives are resolved relative to that file.
+        /// </summary>
+        /// <param name="lpSourceFile">Contains a pointer to the zero-ended ANSI path of the source file.</param>
+        /// <param name="lpMemory">The pointer to a buffer used to assemble mnemonics.</param>
+        /// <param name="nSize">The memory size allocated for the buffer.</param>
+        /// <param name="nPassesLimit">A value in range from 1 to 65536, defining
+        /// the maximum number of passes the assembler can perform in order to generate the code.</param>
+        /// <param name="hDisplayPipe">The hDisplayPipe should contain handle of the pipe, to which the output of DISPLAY directives will be written.</param>
+        /// <returns>The return value is a <see cref="FasmResult"/> enum instance.</returns>
+        [SuppressUnmanagedCodeSecurity]
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        public delegate FasmResult fasm_AssembleFile(IntPtr lpSourceFile, IntPtr lpMemory, IntPtr nSize, int nPassesLimit, IntPtr hDisplayPipe);
     }
 }

@@ -28,6 +28,7 @@ public unsafe class Assembler : IDisposable
 
     private readonly FasmDelegates.fasm_Assemble   _assembleFunction;
     private readonly FasmDelegates.fasm_GetVersion _getVersionFunction;
+    private readonly FasmDelegates.fasm_AssembleFile _assembleFileFunction;
 
     /* Create the common static members. */
 
@@ -35,6 +36,7 @@ public unsafe class Assembler : IDisposable
     private static readonly object _loadLock = new();
     private static FasmDelegates.fasm_Assemble   _sharedAssembleFunction;
     private static FasmDelegates.fasm_GetVersion _sharedGetVersionFunction;
+    private static FasmDelegates.fasm_AssembleFile _sharedAssembleFileFunction;
 
     /// <summary>
     /// Creates a new instance of the FASM assembler.
@@ -56,6 +58,7 @@ public unsafe class Assembler : IDisposable
         LoadFasm();
         _assembleFunction = _sharedAssembleFunction;
         _getVersionFunction = _sharedGetVersionFunction;
+        _assembleFileFunction = _sharedAssembleFileFunction;
         _textSize = textSize;
         _resultSize = resultSize;
     }
@@ -85,6 +88,11 @@ public unsafe class Assembler : IDisposable
                 throw new FasmWrapperException($"The FASM dll at {fasmDllPath} does not export the expected functions.");
 
             _sharedGetVersionFunction = Marshal.GetDelegateForFunctionPointer<FasmDelegates.fasm_GetVersion>(getVersionAddress);
+
+            IntPtr assembleFileAddress = GetProcAddress(fasmDllHandle, "fasm_AssembleFile");
+            if (assembleFileAddress != IntPtr.Zero)
+                _sharedAssembleFileFunction = Marshal.GetDelegateForFunctionPointer<FasmDelegates.fasm_AssembleFile>(assembleFileAddress);
+
             _sharedAssembleFunction = Marshal.GetDelegateForFunctionPointer<FasmDelegates.fasm_Assemble>(assembleAddress);
         }
     }
@@ -129,9 +137,21 @@ public unsafe class Assembler : IDisposable
     /// </summary>
     /// <param name="filePath">The path of the file to be assembled.</param>
     /// <returns>The assembled file.</returns>
+    /// <remarks>
+    ///     FASM reads the file itself, so <c>include</c> directives are resolved relative to the file's directory.
+    ///     If the full path cannot be represented in the system's ANSI code page, the file's text is assembled
+    ///     instead, and includes are then resolved against the current directory and the INCLUDE variable.
+    /// </remarks>
     public byte[] AssembleFile(string filePath)
     {
-        return Assemble(File.ReadAllLines(filePath));
+        // Read the lines first; this keeps the previous exceptions for missing files,
+        // and they are reported in a FasmException if assembly fails.
+        string[] lines = File.ReadAllLines(filePath);
+        byte[] pathBytes = _assembleFileFunction != null ? GetAnsiBytes(Path.GetFullPath(filePath)) : null;
+        if (pathBytes == null)
+            return Assemble(lines);
+
+        return AssembleCore(pathBytes, true, () => lines, 100);
     }
 
     /// <summary>
@@ -156,7 +176,18 @@ public unsafe class Assembler : IDisposable
     {
         // Convert Text & Append
         byte[] mnemonicBytes = Encoding.ASCII.GetBytes(mnemonics + "\0");
+        return AssembleCore(mnemonicBytes, false, () => mnemonics.Split(new[] { Environment.NewLine }, StringSplitOptions.None), passLimit);
+    }
 
+    /// <summary>
+    /// Assembles either source text or a source file.
+    /// </summary>
+    /// <param name="mnemonicBytes">Null terminated ANSI source text, or the full path of the source file if <paramref name="isFile"/> is set.</param>
+    /// <param name="isFile">True to have FASM read the source from the file at the path given in <paramref name="mnemonicBytes"/>.</param>
+    /// <param name="getMnemonics">Returns the source lines, for the exception thrown when assembly fails.</param>
+    /// <param name="passLimit">The maximum number of passes to perform when assembling data.</param>
+    private byte[] AssembleCore(byte[] mnemonicBytes, bool isFile, Func<string[]> getMnemonics, ushort passLimit)
+    {
         lock (_lock)
         {
             if (_disposed)
@@ -170,7 +201,9 @@ public unsafe class Assembler : IDisposable
             Memory.Memory.Instance.WriteRaw(_textAllocation.BaseAddress, mnemonicBytes);
 
             // Assemble and check result.
-            var result = _assembleFunction((IntPtr)(void*)_textAllocation.BaseAddress, (IntPtr)(void*)_resultAllocation.BaseAddress, (IntPtr)_resultAllocation.Size, passLimit, IntPtr.Zero);
+            var result = isFile
+                ? _assembleFileFunction((IntPtr)(void*)_textAllocation.BaseAddress, (IntPtr)(void*)_resultAllocation.BaseAddress, (IntPtr)_resultAllocation.Size, passLimit, IntPtr.Zero)
+                : _assembleFunction((IntPtr)(void*)_textAllocation.BaseAddress, (IntPtr)(void*)_resultAllocation.BaseAddress, (IntPtr)_resultAllocation.Size, passLimit, IntPtr.Zero);
 
             //    As stated in FASMDLL.TXT, at the beginning of the block, the FASM_STATE structure will reside.
             //    It is defined in FASM.ASH. We read it here.
@@ -187,7 +220,7 @@ public unsafe class Assembler : IDisposable
             /* For now, I still do not know if FASMX64 will ever plan to change the pointer size,
                    so for now, I will opt to not get the line details and/or other more "complex" info. */
 
-            string[] originalMnemonics = mnemonics.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
+            string[] originalMnemonics = getMnemonics();
 
             // FASM only fills in the error code and error line for FASM_ERROR. Other conditions
             // (out of memory, invalid parameter, code cannot be generated...) leave them unset.
@@ -201,6 +234,32 @@ public unsafe class Assembler : IDisposable
             }
 
             throw new FasmException(errorCode, result, lineNumber, originalMnemonics);
+        }
+    }
+
+    /// <summary>
+    /// Converts text to null terminated bytes in the system's ANSI code page, which FASM uses for file names.
+    /// Returns null if the text cannot be represented in that code page.
+    /// </summary>
+    private static byte[] GetAnsiBytes(string text)
+    {
+        IntPtr ansi = Marshal.StringToHGlobalAnsi(text);
+        try
+        {
+            if (Marshal.PtrToStringAnsi(ansi) != text)
+                return null;
+
+            int length = 0;
+            while (((byte*)ansi)[length] != 0)
+                length++;
+
+            var bytes = new byte[length + 1];
+            Marshal.Copy(ansi, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(ansi);
         }
     }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using Reloaded.Assembler.Definitions;
 using Xunit;
@@ -130,6 +131,27 @@ namespace Reloaded.Assembler.Tests
             Assert.Throws<FasmException>(() => asm.Assemble(mnemonics, 1));
             Assert.Throws<FasmException>(() => asm.Assemble(string.Join(Environment.NewLine, mnemonics), 1));
             asm.Assemble(mnemonics);
+        }
+
+        [Fact]
+        public void AssembleFileResolvesIncludesNextToTheFile()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "Reloaded.Assembler.Tests." + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                File.WriteAllText(Path.Combine(directory, "main.asm"), "use32\r\ninclude 'part.inc'\r\n");
+                File.WriteAllText(Path.Combine(directory, "part.inc"), "jmp dword [0x123456]\r\n");
+
+                using var asm = new Assembler();
+                byte[] actual = asm.AssembleFile(Path.Combine(directory, "main.asm"));
+                byte[] expected = { 0xFF, 0x25, 0x56, 0x34, 0x12, 0x00 };
+                Assert.Equal(expected, actual);
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
         }
 
         [Fact]
