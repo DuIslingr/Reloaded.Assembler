@@ -22,6 +22,7 @@ public unsafe class Assembler : IDisposable
     private object  _lock = new();
     private PrivateAllocation _textAllocation;
     private PrivateAllocation _resultAllocation;
+    private bool _disposed;
 
     private readonly FasmDelegates.fasm_Assemble   _assembleFunction;
     private readonly FasmDelegates.fasm_GetVersion _getVersionFunction;
@@ -61,17 +62,24 @@ public unsafe class Assembler : IDisposable
     }
 
     /// <summary>
-    /// Destroys this instance of the class.
-    /// </summary>
-    ~Assembler() => Dispose();
-
-    /// <summary>
     /// Releases the allocated memory for the assembler.
     /// </summary>
+    /// <remarks>
+    ///     There is no finalizer: the allocations free themselves when collected. Disposal waits for
+    ///     any assembly in progress on another thread, and later calls to Assemble throw.
+    /// </remarks>
     public void Dispose()
     {
-        _textAllocation.Dispose();
-        _resultAllocation.Dispose();
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            _textAllocation?.Dispose();
+            _resultAllocation?.Dispose();
+        }
+
         GC.SuppressFinalize(this);
     }
 
@@ -121,12 +129,15 @@ public unsafe class Assembler : IDisposable
         // Convert Text & Append
         byte[] mnemonicBytes = Encoding.ASCII.GetBytes(mnemonics + "\0");
 
-        if (mnemonicBytes.Length > _textAllocation.Size)
-            throw new FasmWrapperException($"Your supplied array of mnemonics to be assembled is too large ({mnemonicBytes.Length} > {_textAllocation.Size} bytes)." +
-                                           "Consider simplifying your code or creating a new Assembler with greater textSize.");
-
         lock (_lock)
         {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(Assembler));
+
+            if (mnemonicBytes.Length > _textAllocation.Size)
+                throw new FasmWrapperException($"Your supplied array of mnemonics to be assembled is too large ({mnemonicBytes.Length} > {_textAllocation.Size} bytes)." +
+                                               "Consider simplifying your code or creating a new Assembler with greater textSize.");
+
             Memory.Memory.Instance.WriteRaw(_textAllocation.BaseAddress, mnemonicBytes);
 
             // Assemble and check result.

@@ -133,6 +133,17 @@ namespace Reloaded.Assembler.Tests
         }
 
         [Fact]
+        public void AssembleAfterDisposeThrows()
+        {
+            var asm = new Assembler();
+            asm.Assemble("use32\njmp dword [0x123456]");
+            asm.Dispose();
+            asm.Dispose();
+
+            Assert.Throws<ObjectDisposedException>(() => asm.Assemble("use32\njmp dword [0x123456]"));
+        }
+
+        [Fact]
         public void AssembleFile()
         {
             var asm = new Assembler();
