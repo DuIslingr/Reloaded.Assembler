@@ -98,6 +98,23 @@ namespace Reloaded.Assembler.Tests
         }
 
         [Fact]
+        public void AssembleOutOfResultMemory()
+        {
+            // The output does not fit in FASM's working memory. FASM reports this as a
+            // condition with no error line, which must still surface as a FasmException.
+            using var asm = new Assembler();
+            string[] mnemonics = new[]
+            {
+                "use32",
+                "db 0x1000000 dup 0"
+            };
+
+            var ex = Assert.Throws<FasmException>(() => asm.Assemble(mnemonics));
+            Assert.Equal(FasmResult.OutOfMemory, ex.Result);
+            Assert.Equal(0, ex.Line);
+        }
+
+        [Fact]
         public void AssembleFile()
         {
             var asm = new Assembler();

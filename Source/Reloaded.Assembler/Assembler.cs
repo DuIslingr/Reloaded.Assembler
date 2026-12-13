@@ -148,9 +148,19 @@ public unsafe class Assembler : IDisposable
                    so for now, I will opt to not get the line details and/or other more "complex" info. */
 
             string[] originalMnemonics = mnemonics.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
-            var lineHeader = state.GetLineHeader();
 
-            throw new FasmException(state.ErrorCode, state.Condition, lineHeader.LineNumber, originalMnemonics);
+            // FASM only fills in the error code and error line for FASM_ERROR. Other conditions
+            // (out of memory, invalid parameter, code cannot be generated...) leave them unset.
+            FasmErrors errorCode = default;
+            int lineNumber = 0;
+            if (result == FasmResult.Error)
+            {
+                errorCode = state.ErrorCode;
+                if (state.ErrorLine != 0)
+                    lineNumber = state.GetLineHeader().LineNumber;
+            }
+
+            throw new FasmException(errorCode, result, lineNumber, originalMnemonics);
         }
     }
 
