@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using Reloaded.Assembler.Definitions;
 using Xunit;
@@ -88,18 +89,103 @@ namespace Reloaded.Assembler.Tests
                 "jmp [0x123456]" // Missing operand size.
             };
 
+            var ex = Assert.Throws<FasmException>(() => asm.Assemble(mnemonics));
+
+            // Confirm exception details.
+            Assert.Equal(FasmResult.Error, ex.Result);
+            Assert.Equal(mnemonics, ex.Mnemonics);
+            Assert.Equal(2, ex.Line);
+            Assert.Equal(FasmErrors.OperandSizeNotSpecified, ex.ErrorCode);
+        }
+
+        [Fact]
+        public void AssembleOutOfResultMemory()
+        {
+            // The output does not fit in FASM's working memory. FASM reports this as a
+            // condition with no error line, which must still surface as a FasmException.
+            using var asm = new Assembler();
+            string[] mnemonics = new[]
+            {
+                "use32",
+                "db 0x1000000 dup 0"
+            };
+
+            var ex = Assert.Throws<FasmException>(() => asm.Assemble(mnemonics));
+            Assert.Equal(FasmResult.OutOfMemory, ex.Result);
+            Assert.Equal(0, ex.Line);
+        }
+
+        [Fact]
+        public void AssembleRespectsPassLimit()
+        {
+            // Resolving the forward reference needs more than one pass.
+            using var asm = new Assembler();
+            string[] mnemonics = new[]
+            {
+                "use32",
+                "jmp target",
+                "times 200 nop",
+                "target:"
+            };
+
+            Assert.Throws<FasmException>(() => asm.Assemble(mnemonics, 1));
+            Assert.Throws<FasmException>(() => asm.Assemble(string.Join(Environment.NewLine, mnemonics), 1));
+            asm.Assemble(mnemonics);
+        }
+
+        [Fact]
+        public void AssembleFileResolvesIncludesNextToTheFile()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "Reloaded.Assembler.Tests." + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
             try
             {
-                asm.Assemble(mnemonics);
+                File.WriteAllText(Path.Combine(directory, "main.asm"), "use32\r\ninclude 'part.inc'\r\n");
+                File.WriteAllText(Path.Combine(directory, "part.inc"), "jmp dword [0x123456]\r\n");
+
+                using var asm = new Assembler();
+                byte[] actual = asm.AssembleFile(Path.Combine(directory, "main.asm"));
+                byte[] expected = { 0xFF, 0x25, 0x56, 0x34, 0x12, 0x00 };
+                Assert.Equal(expected, actual);
             }
-            catch (FasmException ex)
+            finally
             {
-                // Confirm exception details.
-                Assert.Equal(FasmResult.Error, ex.Result);
-                Assert.Equal(mnemonics, ex.Mnemonics);
-                Assert.Equal(2, ex.Line);
-                Assert.Equal(FasmErrors.OperandSizeNotSpecified, ex.ErrorCode);
+                Directory.Delete(directory, true);
             }
+        }
+
+        [Theory]
+        [InlineData("utf-8")]
+        [InlineData("utf-16")]
+        [InlineData("utf-16BE")]
+        [InlineData("utf-32")]
+        [InlineData("utf-32BE")]
+        public void AssembleFileAcceptsAByteOrderMark(string encodingName)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "Reloaded.Assembler.Tests." + Guid.NewGuid().ToString("N") + ".asm");
+            try
+            {
+                // WriteAllText writes the encoding's BOM first.
+                File.WriteAllText(path, "db 1\r\n", System.Text.Encoding.GetEncoding(encodingName));
+
+                using var asm = new Assembler();
+                Assert.Equal(new byte[] { 0x01 }, asm.AssembleFile(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void AssembleAfterDisposeThrows()
+        {
+            var asm = new Assembler();
+            asm.Assemble("use32\njmp dword [0x123456]");
+            asm.Dispose();
+            asm.Dispose();
+
+            Assert.Throws<ObjectDisposedException>(() => asm.Assemble("use32\njmp dword [0x123456]"));
         }
 
         [Fact]
