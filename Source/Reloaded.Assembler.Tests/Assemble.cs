@@ -154,6 +154,29 @@ namespace Reloaded.Assembler.Tests
             }
         }
 
+        [Theory]
+        [InlineData("utf-8")]
+        [InlineData("utf-16")]
+        [InlineData("utf-16BE")]
+        [InlineData("utf-32")]
+        [InlineData("utf-32BE")]
+        public void AssembleFileAcceptsAByteOrderMark(string encodingName)
+        {
+            string path = Path.Combine(Path.GetTempPath(), "Reloaded.Assembler.Tests." + Guid.NewGuid().ToString("N") + ".asm");
+            try
+            {
+                // WriteAllText writes the encoding's BOM first.
+                File.WriteAllText(path, "db 1\r\n", System.Text.Encoding.GetEncoding(encodingName));
+
+                using var asm = new Assembler();
+                Assert.Equal(new byte[] { 0x01 }, asm.AssembleFile(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
         [Fact]
         public void AssembleAfterDisposeThrows()
         {

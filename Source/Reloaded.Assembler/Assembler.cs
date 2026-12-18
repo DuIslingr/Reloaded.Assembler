@@ -139,7 +139,8 @@ public unsafe class Assembler : IDisposable
     /// <returns>The assembled file.</returns>
     /// <remarks>
     ///     FASM reads the file itself, so <c>include</c> directives are resolved relative to the file's directory.
-    ///     If the full path cannot be represented in the system's ANSI code page, the file's text is assembled
+    ///     If the full path cannot be represented in the system's ANSI code page, or the file starts with a
+    ///     byte order mark (which FASM would read as part of the first line), the file's text is assembled
     ///     instead, and includes are then resolved against the current directory and the INCLUDE variable.
     /// </remarks>
     public byte[] AssembleFile(string filePath)
@@ -147,11 +148,36 @@ public unsafe class Assembler : IDisposable
         // Read the lines first; this keeps the previous exceptions for missing files,
         // and they are reported in a FasmException if assembly fails.
         string[] lines = File.ReadAllLines(filePath);
-        byte[] pathBytes = _assembleFileFunction != null ? GetAnsiBytes(Path.GetFullPath(filePath)) : null;
+        byte[] pathBytes = _assembleFileFunction != null && !HasByteOrderMark(filePath) ? GetAnsiBytes(Path.GetFullPath(filePath)) : null;
         if (pathBytes == null)
             return Assemble(lines);
 
         return AssembleCore(pathBytes, true, () => lines, 100);
+    }
+
+    /// <summary>
+    /// Checks whether a file starts with a byte order mark that <see cref="File.ReadAllLines(string)"/> recognises
+    /// (UTF-8, UTF-16 LE/BE or UTF-32 LE/BE). FASM does not skip these, so such files go through the text path,
+    /// where the BOM is removed when the file is decoded.
+    /// </summary>
+    private static bool HasByteOrderMark(string filePath)
+    {
+        var start = new byte[4];
+        int count = 0;
+        using (var stream = File.OpenRead(filePath))
+        {
+            int read;
+            while (count < start.Length && (read = stream.Read(start, count, start.Length - count)) > 0)
+                count += read;
+        }
+
+        if (count >= 3 && start[0] == 0xEF && start[1] == 0xBB && start[2] == 0xBF)
+            return true; // UTF-8
+
+        if (count >= 2 && ((start[0] == 0xFF && start[1] == 0xFE) || (start[0] == 0xFE && start[1] == 0xFF)))
+            return true; // UTF-16 LE (and UTF-32 LE, which starts the same way) or UTF-16 BE
+
+        return count >= 4 && start[0] == 0x00 && start[1] == 0x00 && start[2] == 0xFE && start[3] == 0xFF; // UTF-32 BE
     }
 
     /// <summary>
